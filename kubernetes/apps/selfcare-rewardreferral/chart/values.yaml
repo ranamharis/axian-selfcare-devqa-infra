@@ -1,0 +1,147 @@
+# Environment-neutral defaults. Always layer an environment values file.
+nameOverride: ""
+fullnameOverride: axian-selfcare-rewardreferral-service
+
+replicaCount: 1
+revisionHistoryLimit: 10
+
+image:
+  repository: ""
+  tag: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+serviceAccount:
+  create: true
+  name: ""
+  # IRSA is optional for this service: it talks to Postgres, Redis, RabbitMQ
+  # and Azure Blob Storage, none of which use AWS SigV4. Set
+  # eks.amazonaws.com/role-arn here only if an AWS API dependency is added.
+  annotations: {}
+  automountServiceAccountToken: true
+
+podAnnotations: {}
+podLabels: {}
+
+podSecurityContext:
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop:
+      - ALL
+  runAsNonRoot: true
+  # Kept true even though Serilog writes files: the log directory below is an
+  # emptyDir mount, so nothing needs a writable image layer.
+  readOnlyRootFilesystem: true
+
+# Matches ASPNETCORE_URLS=http://+:8080 in the application Dockerfile.
+containerPort: 8080
+
+environment:
+  name: ""
+  variables: {}
+
+# Serilog file sinks are redirected here by Program.cs when these env vars are
+# set (see LOG_FILE_PATH_ERROR / LOG_FILE_PATH_INFO). Without a writable mount
+# the app cannot start under readOnlyRootFilesystem.
+logs:
+  enabled: true
+  mountPath: /var/log/app
+  errorFileName: error-.log
+  infoFileName: info-.log
+  sizeLimit: 1Gi
+
+# .NET also needs a writable temp directory once the root filesystem is
+# read-only (framework unpacking, ASP.NET data protection).
+tmpVolume:
+  enabled: true
+  sizeLimit: 256Mi
+
+# Names of pre-existing Secrets mounted wholesale as environment variables.
+# This chart never templates secret VALUES — only references. Create them
+# out-of-band; see the app README for the required keys.
+envFromSecrets: []
+
+service:
+  type: ClusterIP
+  port: 8080
+  targetPort: 8080
+
+ingress:
+  enabled: false
+  name: axian-selfcare-rewardreferral-api
+  className: nginx
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-body-size: 5m
+    nginx.ingress.kubernetes.io/rewrite-target: /$1
+    nginx.ingress.kubernetes.io/use-regex: "true"
+  host: ""
+  path: /((?:api|swagger|scalar)(?:/.*)?)
+  pathType: ImplementationSpecific
+  tls: []
+
+# Real HTTP probes rather than tcpSocket: Program.cs registers
+# /health/live (no checks — answers as soon as the pipeline is up) and
+# /health/ready (gated on Postgres and Redis via AddNpgSql/AddRedis), so
+# readiness genuinely withholds traffic while a dependency is down.
+probes:
+  startup:
+    httpGet:
+      path: /health
+      port: http
+    periodSeconds: 5
+    timeoutSeconds: 2
+    failureThreshold: 30
+  readiness:
+    httpGet:
+      path: /health
+      port: http
+    initialDelaySeconds: 5
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 3
+  liveness:
+    httpGet:
+      path: /health
+      port: http
+    initialDelaySeconds: 15
+    periodSeconds: 20
+    timeoutSeconds: 3
+    failureThreshold: 3
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 250Mi
+  limits:
+    cpu: 250m
+    memory: 250Mi
+
+autoscaling:
+  enabled: false
+  minReplicas: 2
+  maxReplicas: 6
+  targetCPUUtilizationPercentage: 70
+  targetMemoryUtilizationPercentage: ""
+
+podDisruptionBudget:
+  enabled: false
+  minAvailable: 1
+
+deployment:
+  progressDeadlineSeconds: 600
+  terminationGracePeriodSeconds: 30
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 25%
+      maxUnavailable: 25%
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+topologySpreadConstraints: []

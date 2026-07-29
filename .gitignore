@@ -1,0 +1,18 @@
+# Things git must never save (they contain secrets or machine-specific data)
+.env
+*.backup
+*.secret
+
+# Rendered output and packaged charts — build artifacts, not desired state.
+*.tgz
+rendered.yaml
+manifests.yaml
+charts/
+Chart.lock
+
+# Never commit a rendered Secret or an Argo CD repository credential.
+*-secret.yaml
+*secret*.rendered.yaml
+
+# macOS / OS cruft (no leading slash = matches in every folder)
+.DS_Store

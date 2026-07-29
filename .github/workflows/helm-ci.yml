@@ -1,0 +1,88 @@
+name: Helm CI
+
+# Validates every Selfcare chart in this monorepo on PRs to dev/main.
+# Mirrors what each application promotion workflow runs before committing.
+
+on:
+  pull_request:
+    branches:
+      - dev
+      - main
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - ready_for_review
+
+permissions:
+  contents: read
+
+concurrency:
+  group: helm-ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  resolve-config:
+    name: Resolve chart matrix
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.config.outputs.matrix }}
+    steps:
+      - name: Build matrix for all Selfcare apps
+        id: config
+        shell: bash
+        run: |
+          echo 'matrix={"include":[{"app":"selfcare-notification","chart_path":"kubernetes/apps/selfcare-notification/chart","values_file":"values-devqa.yaml","release_name":"selfcare-notification","namespace":"yas-tz-yasapp-dev"},{"app":"selfcare-account","chart_path":"kubernetes/apps/selfcare-account/chart","values_file":"values-devqa.yaml","release_name":"selfcare-account","namespace":"yas-tz-yasapp-dev"},{"app":"selfcare-airtime","chart_path":"kubernetes/apps/selfcare-airtime/chart","values_file":"values-devqa.yaml","release_name":"selfcare-airtime","namespace":"yas-tz-yasapp-dev"},{"app":"selfcare-auditlogs","chart_path":"kubernetes/apps/selfcare-auditlogs/chart","values_file":"values-devqa.yaml","release_name":"selfcare-auditlogs","namespace":"yas-tz-yasapp-dev"},{"app":"selfcare-bundles","chart_path":"kubernetes/apps/selfcare-bundles/chart","values_file":"values-devqa.yaml","release_name":"selfcare-bundles","namespace":"yas-tz-yasapp-dev"},{"app":"selfcare-configuration","chart_path":"kubernetes/apps/selfcare-configuration/chart","values_file":"values-devqa.yaml","release_name":"selfcare-configuration","namespace":"yas-tz-yasapp-dev"},{"app":"selfcare-coreintegrator","chart_path":"kubernetes/apps/selfcare-coreintegrator/chart","values_file":"values-devqa.yaml","release_name":"selfcare-coreintegrator","namespace":"yas-tz-yasapp-dev"},{"app":"selfcare-externalsubscription","chart_path":"kubernetes/apps/selfcare-externalsubscription/chart","values_file":"values-devqa.yaml","release_name":"selfcare-externalsubscription","namespace":"yas-tz-yasapp-dev"},{"app":"selfcare-identity","chart_path":"kubernetes/apps/selfcare-identity/chart","values_file":"values-devqa.yaml","release_name":"selfcare-identity","namespace":"yas-tz-yasapp-dev"},{"app":"selfcare-rewardreferral","chart_path":"kubernetes/apps/selfcare-rewardreferral/chart","values_file":"values-devqa.yaml","release_name":"selfcare-rewardreferral","namespace":"yas-tz-yasapp-dev"},{"app":"selfcare-schedular","chart_path":"kubernetes/apps/selfcare-schedular/chart","values_file":"values-devqa.yaml","release_name":"selfcare-schedular","namespace":"yas-tz-yasapp-dev"},{"app":"selfcare-session","chart_path":"kubernetes/apps/selfcare-session/chart","values_file":"values-devqa.yaml","release_name":"selfcare-session","namespace":"yas-tz-yasapp-dev"}]}' >> "$GITHUB_OUTPUT"
+
+  validate:
+    name: Validate ${{ matrix.app }}
+    needs: resolve-config
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.resolve-config.outputs.matrix) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: v3.16.3
+
+      - name: Helm lint
+        run: |
+          helm lint "${{ matrix.chart_path }}" \
+            -f "${{ matrix.chart_path }}/${{ matrix.values_file }}"
+
+      - name: Helm template
+        run: |
+          helm template "${{ matrix.release_name }}" "${{ matrix.chart_path }}" \
+            --namespace "${{ matrix.namespace }}" \
+            -f "${{ matrix.chart_path }}/${{ matrix.values_file }}" \
+            > rendered.yaml
+          test -s rendered.yaml
+          echo "Rendered $(grep -c '^kind:' rendered.yaml) objects."
+
+      - name: Validate rendered manifests against the Kubernetes API schema
+        uses: instrumenta/kubeval-action@master
+        continue-on-error: true
+        with:
+          files: rendered.yaml
+
+      - name: Upload rendered manifests
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rendered-${{ matrix.app }}
+          path: rendered.yaml
+          if-no-files-found: ignore
+
+      - name: Warn on placeholder image tag
+        shell: bash
+        run: |
+          tag=$(grep -E '^\s+tag:' "${{ matrix.chart_path }}/${{ matrix.values_file }}" | head -1 | sed 's/.*tag:\s*//' | tr -d '"')
+          echo "${{ matrix.app }} image.tag = $tag"
+          if [ "$tag" = "0000000-0-0" ]; then
+            echo "::warning::${{ matrix.app }} still carries the placeholder tag. Expected before the first promotion."
+          fi

@@ -1,0 +1,138 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "selfcare-account.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "selfcare-account.labels" . | nindent 4 }}
+spec:
+  {{- if not .Values.autoscaling.enabled }}
+  replicas: {{ .Values.replicaCount }}
+  {{- end }}
+  revisionHistoryLimit: {{ .Values.revisionHistoryLimit }}
+  progressDeadlineSeconds: {{ .Values.deployment.progressDeadlineSeconds }}
+  selector:
+    matchLabels:
+      {{- include "selfcare-account.selectorLabels" . | nindent 6 }}
+  strategy:
+    {{- toYaml .Values.deployment.strategy | nindent 4 }}
+  template:
+    metadata:
+      annotations:
+        {{- if .Values.environment.variables }}
+        # Rolls the pods when only environment.variables changed; without this
+        # a config-only commit updates the ConfigMap and leaves pods running
+        # the old values.
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        {{- end }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        {{- include "selfcare-account.selectorLabels" . | nindent 8 }}
+        {{- include "selfcare-account.labels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "selfcare-account.serviceAccountName" . }}
+      {{- with .Values.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: {{ include "selfcare-account.fullname" . }}
+          image: "{{ required "image.repository must be supplied" .Values.image.repository }}:{{ required "image.tag must be immutable" .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- with .Values.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.containerPort }}
+              protocol: TCP
+          env:
+            - name: ASPNETCORE_ENVIRONMENT
+              value: {{ required "environment.name must be supplied" .Values.environment.name | quote }}
+            # Pinned here as well as in the Dockerfile so the listen address
+            # cannot drift away from containerPort unnoticed.
+            - name: ASPNETCORE_URLS
+              value: "http://+:{{ .Values.containerPort }}"
+            {{- if .Values.logs.enabled }}
+            - name: LOG_FILE_PATH_ERROR
+              value: {{ printf "%s/%s" .Values.logs.mountPath .Values.logs.errorFileName | quote }}
+            - name: LOG_FILE_PATH_INFO
+              value: {{ printf "%s/%s" .Values.logs.mountPath .Values.logs.infoFileName | quote }}
+            {{- end }}
+            {{- if .Values.tmpVolume.enabled }}
+            - name: TMPDIR
+              value: /tmp
+            {{- end }}
+            {{- range $name, $value := .Values.environment.variables }}
+            - name: {{ $name }}
+              value: {{ $value | quote }}
+            {{- end }}
+          {{- with .Values.envFromSecrets }}
+          envFrom:
+            {{- range . }}
+            - secretRef:
+                name: {{ . }}
+            {{- end }}
+          {{- end }}
+          {{- if or .Values.logs.enabled .Values.tmpVolume.enabled }}
+          volumeMounts:
+            {{- if .Values.logs.enabled }}
+            - name: logs
+              mountPath: {{ .Values.logs.mountPath }}
+            {{- end }}
+            {{- if .Values.tmpVolume.enabled }}
+            - name: tmp
+              mountPath: /tmp
+            {{- end }}
+          {{- end }}
+          startupProbe:
+            {{- toYaml .Values.probes.startup | nindent 12 }}
+          readinessProbe:
+            {{- toYaml .Values.probes.readiness | nindent 12 }}
+          livenessProbe:
+            {{- toYaml .Values.probes.liveness | nindent 12 }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+      {{- if or .Values.logs.enabled .Values.tmpVolume.enabled }}
+      volumes:
+        {{- if .Values.logs.enabled }}
+        # emptyDir, not a PVC: these are local Serilog sinks, and log shipping
+        # is handled by the cluster's Fluent Bit / CloudWatch stack. sizeLimit
+        # stops a log loop from filling the node's disk.
+        - name: logs
+          emptyDir:
+            sizeLimit: {{ .Values.logs.sizeLimit }}
+        {{- end }}
+        {{- if .Values.tmpVolume.enabled }}
+        - name: tmp
+          emptyDir:
+            sizeLimit: {{ .Values.tmpVolume.sizeLimit }}
+        {{- end }}
+      {{- end }}
+      terminationGracePeriodSeconds: {{ .Values.deployment.terminationGracePeriodSeconds }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.topologySpreadConstraints }}
+      topologySpreadConstraints:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

@@ -1,0 +1,14 @@
+{{- if .Values.podDisruptionBudget.enabled }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "selfcare-airtime.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "selfcare-airtime.labels" . | nindent 4 }}
+spec:
+  minAvailable: {{ .Values.podDisruptionBudget.minAvailable }}
+  selector:
+    matchLabels:
+      {{- include "selfcare-airtime.selectorLabels" . | nindent 6 }}
+{{- end }}

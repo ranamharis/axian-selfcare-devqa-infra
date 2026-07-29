@@ -1,0 +1,19 @@
+Selfcare Core Integrator rendered for namespace {{ .Release.Namespace }}.
+
+Deployment:  {{ include "selfcare-coreintegrator.fullname" . }}
+Service:     {{ include "selfcare-coreintegrator.fullname" . }}:{{ .Values.service.port }}
+Image:       {{ .Values.image.repository }}:{{ .Values.image.tag }}
+Environment: {{ .Values.environment.name }}
+Ingress:     {{ if .Values.ingress.enabled }}{{ .Values.ingress.name }}{{ else }}disabled{{ end }}
+Health:      {{ .Values.probes.liveness.httpGet.path }} (live) / {{ .Values.probes.readiness.httpGet.path }} (ready)
+
+Readiness is gated on Postgres and Redis. If either is unreachable the pods
+stay NotReady and the rollout stalls by design — check the dependency first.
+
+This chart does not create its namespace, AWS IAM role, EKS access entry,
+ECR repository, image-pull credentials or application secrets.
+{{- if not .Values.envFromSecrets }}
+
+WARNING: envFromSecrets is empty. The service will fall back to the connection
+strings and push-provider credentials baked into appsettings.json.
+{{- end }}

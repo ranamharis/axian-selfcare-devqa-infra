@@ -1,0 +1,30 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: selfcare-devqa
+  namespace: argocd
+spec:
+  description: DevQA Axian Selfcare workloads from axian-selfcare-devqa-infra monorepo
+  sourceRepos:
+    - https://github.com/AxianGroupSF/axian-selfcare-devqa-infra.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: yas-tz-yasapp-dev
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist:
+    - group: ""
+      kind: ConfigMap
+    - group: ""
+      kind: Service
+    - group: ""
+      kind: ServiceAccount
+    - group: apps
+      kind: Deployment
+    - group: autoscaling
+      kind: HorizontalPodAutoscaler
+    - group: networking.k8s.io
+      kind: Ingress
+    - group: policy
+      kind: PodDisruptionBudget
+  orphanedResources:
+    warn: true

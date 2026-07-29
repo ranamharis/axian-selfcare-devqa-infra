@@ -1,0 +1,13 @@
+{{- if .Values.environment.variables }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "selfcare-account.fullname" . }}-config
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "selfcare-account.labels" . | nindent 4 }}
+data:
+  {{- range $name, $value := .Values.environment.variables }}
+  {{ $name }}: {{ $value | quote }}
+  {{- end }}
+{{- end }}
